@@ -1,4 +1,4 @@
-# VERSION: 0.80
+# VERSION: 0.90
 # AUTHOR: Bluewave2
 # SPECIAL THANKS: To all official qBittorrent plugin repository code contributors and plugin development guide contributors
 #
@@ -422,14 +422,17 @@ class sqliteplugin(object):
             torrents = con.execute("SELECT i.hash, i.title, i.dt, i.size, i.imdb FROM items i"
                                    " WHERE lower(i.title) LIKE ?" + filters, [pattern] + filter_params).fetchall()
             files = []
-            if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'files'").fetchone():
-                # Files whose path matches, in torrents with more than one file
-                # (a single-file torrent is already covered by its torrent row).
-                files = con.execute("SELECT i.hash, i.title, i.dt, i.imdb, f.idx, f.path, f.size"
+            file_columns = {row[1] for row in con.execute("PRAGMA table_info(files)")}
+            if file_columns:
+                # alt_id / alt_title are optional columns; older files tables lack them.
+                alt = {c: "f." + c if c in file_columns else "NULL" for c in ('alt_id', 'alt_title')}
+                # Files whose path matches, in torrents with more than one file (a single-file
+                # torrent is already covered by its torrent row), or whose alt_id/alt_title matches.
+                files = con.execute("SELECT i.hash, i.title, i.dt, i.imdb, f.idx, f.path, f.size, {alt_title}"
                                     " FROM files f JOIN items i ON i.hash = f.hash"
-                                    " WHERE lower(f.path) LIKE ?" + filters +
-                                    " AND (SELECT count(*) FROM files g WHERE g.hash = f.hash) > 1"
-                                    " ORDER BY i.hash, f.idx", [pattern] + filter_params).fetchall()
+                                    " WHERE ((lower(f.path) LIKE ? AND (SELECT count(*) FROM files g WHERE g.hash = f.hash) > 1)"
+                                    "        OR lower({alt_id}) LIKE ? OR lower({alt_title}) LIKE ?)".format(**alt) + filters +
+                                    " ORDER BY i.hash, f.idx", [pattern] * 3 + filter_params).fetchall()
 
         dbname = os.path.basename(db_path)
         def result(hash_, title, dt, imdb, name, size, indexes=None):
@@ -453,7 +456,7 @@ class sqliteplugin(object):
         # A folder matches when its own name matches; every file under it then matched too.
         folder_matches = like_to_regex(pattern)
         folders = {}
-        for hash_, title, dt, imdb, idx, path, size in files:
+        for hash_, title, dt, imdb, idx, path, size, alt_title in files:
             parts = path.split('/')[:-1]
             for depth in range(1, len(parts) + 1):
                 if folder_matches.fullmatch(parts[depth - 1].lower()):
@@ -463,8 +466,9 @@ class sqliteplugin(object):
                 result(hash_, title, dt, imdb, title + " \u203a " + folder + "/",
                        sum(size or 0 for _, size in members), [idx for idx, _ in members])
 
-        for hash_, title, dt, imdb, idx, path, size in files:
-            result(hash_, title, dt, imdb, title + " \u203a " + path, size, [idx])
+        for hash_, title, dt, imdb, idx, path, size, alt_title in files:
+            name = title + " \u203a " + path
+            result(hash_, title, dt, imdb, alt_title + " \u2014 " + name if alt_title else name, size, [idx])
 
     def download_torrent(self, info):
         # Links are already magnet links; qBittorrent expects "<path or magnet> <url>".

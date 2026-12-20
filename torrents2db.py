@@ -3,7 +3,8 @@
 
     python3 torrents2db.py DATABASE TORRENT_OR_FOLDER [...]
 
-Each torrent's files go into a `files` table (hash, idx, path, size), which lets
+Each torrent's files go into a `files` table (hash, idx, path, size, plus alt_id,
+alt_title and alt_description for you to fill in), which lets
 the plugin find, and link to, single files and folders inside torrents. `idx` is
 the file's position in the torrent's file list, counting hidden pad files, which
 is what the `so=` magnet parameter (BEP 53) refers to.
@@ -78,14 +79,23 @@ def read_torrent(path):
     return hashlib.sha1(raw_info).hexdigest(), name, created, files
 
 
+ALT_COLUMNS = ('alt_id', 'alt_title', 'alt_description')
+
+
 def setup_db(con):
     con.executescript("""
         CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, hash TEXT, title TEXT, dt TEXT,
                                           cat TEXT, size INTEGER, ext_id TEXT, imdb TEXT);
-        CREATE TABLE IF NOT EXISTS files (hash TEXT, idx INTEGER, path TEXT, size INTEGER);
+        CREATE TABLE IF NOT EXISTS files (hash TEXT, idx INTEGER, path TEXT, size INTEGER,
+                                          alt_id TEXT, alt_title TEXT, alt_description TEXT);
         CREATE INDEX IF NOT EXISTS items_hash ON items(hash);
         CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
     """)
+    # Upgrade files tables made by earlier versions.
+    columns = {row[1] for row in con.execute("PRAGMA table_info(files)")}
+    for column in ALT_COLUMNS:
+        if column not in columns:
+            con.execute("ALTER TABLE files ADD COLUMN {} TEXT".format(column))
 
 
 def add_torrent(con, path, category):
@@ -100,9 +110,14 @@ def add_torrent(con, path, category):
         size = sum(size for _, _, size, is_pad in files if not is_pad)
         con.execute("INSERT INTO items (hash, title, dt, cat, size) VALUES (?, ?, ?, ?, ?)",
                     (info_hash, name, dt, category, size))
+    # Re-indexing a torrent keeps the alt_* values already filled in for its files.
+    alt = {row[0]: row[1:] for row in con.execute(
+        "SELECT idx, alt_id, alt_title, alt_description FROM files WHERE hash = ?", (info_hash,))}
     con.execute("DELETE FROM files WHERE hash = ?", (info_hash,))
-    con.executemany("INSERT INTO files (hash, idx, path, size) VALUES (?, ?, ?, ?)",
-                    [(info_hash, idx, p, size) for idx, p, size, is_pad in files if not is_pad])
+    con.executemany("INSERT INTO files (hash, idx, path, size, alt_id, alt_title, alt_description)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [(info_hash, idx, p, size) + alt.get(idx, (None, None, None))
+                     for idx, p, size, is_pad in files if not is_pad])
     return name, len(files)
 
 

@@ -40,9 +40,14 @@ CREATE TABLE files (
   hash TEXT,     -- info-hash, same as items.hash
   idx  INTEGER,  -- position in the torrent's file list, counting pad files
   path TEXT,     -- path inside the torrent, '/'-separated, e.g. 'Season 2/S02E01.mkv'
-  size INTEGER   -- bytes
+  size INTEGER,  -- bytes
+  alt_id TEXT,           -- optional, searchable (e.g. an ISBN or IMDb id)
+  alt_title TEXT,        -- optional, searchable; shown first in the result name
+  alt_description TEXT   -- optional, stored only
 );
 ```
+
+`torrents2db.py` creates the `alt_*` columns (adding them to a `files` table made by an earlier version) but leaves them empty for you to fill in; re-indexing a torrent keeps the values already there. A file whose `alt_id` or `alt_title` matches is listed even when its torrent has a single file, e.g. `Gray Matter — Show.Complete › Season 2/S02E01.mkv`.
 
 v2-only torrents are skipped, since a btih magnet link needs a v1 info-hash.
 
