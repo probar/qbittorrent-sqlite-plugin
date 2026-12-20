@@ -1,4 +1,4 @@
-# VERSION: 0.70
+# VERSION: 0.80
 # AUTHOR: Bluewave2
 # SPECIAL THANKS: To all official qBittorrent plugin repository code contributors and plugin development guide contributors
 #
@@ -15,6 +15,7 @@ import glob
 import json
 import os
 import pathlib
+import re
 import secrets
 import sqlite3
 import string
@@ -80,6 +81,20 @@ def find_db_next_to_plugin():
     """A single database file next to the plugin, used when no browser can be opened."""
     found = [p for p in glob.glob(os.path.join(PLUGIN_DIR, '*')) if p.lower().endswith(DB_EXTENSIONS)]
     return found[0] if len(found) == 1 else None
+
+def like_to_regex(pattern):
+    """SQL LIKE pattern -> compiled regex with the same meaning ('%' any run, '_' any character)."""
+    return re.compile(''.join('.*' if c == '%' else '.' if c == '_' else re.escape(c) for c in pattern), re.DOTALL)
+
+def index_ranges(indexes):
+    """[3, 4, 5, 9] -> '3-5,9' (the BEP 53 'so' format)."""
+    ranges = []
+    for i in sorted(set(indexes)):
+        if ranges and i == ranges[-1][1] + 1:
+            ranges[-1][1] = i
+        else:
+            ranges.append([i, i])
+    return ','.join(str(a) if a == b else '{}-{}'.format(a, b) for a, b in ranges)
 
 def to_timestamp(dt):
     """'2019-05-01 12:00:00' -> unix time; -1 (unknown) when it can't be parsed."""
@@ -393,23 +408,37 @@ class sqliteplugin(object):
             return
 
         # Titles in the database use dots instead of spaces, so a space matches any single character (LIKE '_').
-        sql = "SELECT hash, title, dt, cat, size, imdb FROM items WHERE lower(cat) LIKE ? AND lower(title) LIKE ?"
-        params = [self.supported_categories.get(cat, '%'), "%" + what.replace(" ", "_") + "%"]
+        pattern = "%" + what.replace(" ", "_") + "%"
+        filters = " AND lower(i.cat) LIKE ?"
+        filter_params = [self.supported_categories.get(cat, '%')]
         for term in split_terms(CONFIG_DATA['EXCLUDED_CAT']):
-            sql += " AND lower(cat) NOT LIKE ?"
-            params.append("%" + term + "%")
+            filters += " AND lower(i.cat) NOT LIKE ?"
+            filter_params.append("%" + term + "%")
         for term in split_terms(CONFIG_DATA['EXCLUDED_NAME']):
-            sql += " AND lower(title) NOT LIKE ?"
-            params.append("%" + term + "%")
+            filters += " AND lower(i.title) NOT LIKE ?"
+            filter_params.append("%" + term + "%")
 
         with connect_readonly(db_path) as con:
-            rows = con.execute(sql, params).fetchall()
+            torrents = con.execute("SELECT i.hash, i.title, i.dt, i.size, i.imdb FROM items i"
+                                   " WHERE lower(i.title) LIKE ?" + filters, [pattern] + filter_params).fetchall()
+            files = []
+            if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'files'").fetchone():
+                # Files whose path matches, in torrents with more than one file
+                # (a single-file torrent is already covered by its torrent row).
+                files = con.execute("SELECT i.hash, i.title, i.dt, i.imdb, f.idx, f.path, f.size"
+                                    " FROM files f JOIN items i ON i.hash = f.hash"
+                                    " WHERE lower(f.path) LIKE ?" + filters +
+                                    " AND (SELECT count(*) FROM files g WHERE g.hash = f.hash) > 1"
+                                    " ORDER BY i.hash, f.idx", [pattern] + filter_params).fetchall()
 
         dbname = os.path.basename(db_path)
-        for hash_, title, dt, category, size, imdb in rows:
+        def result(hash_, title, dt, imdb, name, size, indexes=None):
+            link = "magnet:?xt=urn:btih:{}&dn={}".format(hash_.lower(), urllib.parse.quote(title))
+            if indexes is not None:
+                link += "&so=" + index_ranges(indexes) # BEP 53: download only these files
             prettyPrinter({
-                "link": "magnet:?xt=urn:btih:{}&dn={}".format(hash_.lower(), urllib.parse.quote(title)),
-                "name": title,
+                "link": link,
+                "name": name,
                 "size": str(size or 0) + " B",
                 "seeds": -1,
                 "leech": -1,
@@ -417,6 +446,25 @@ class sqliteplugin(object):
                 "desc_link": "https://www.imdb.com/title/{}/".format(imdb) if imdb else "",
                 "pub_date": to_timestamp(dt),
             })
+
+        for hash_, title, dt, size, imdb in torrents:
+            result(hash_, title, dt, imdb, title, size)
+
+        # A folder matches when its own name matches; every file under it then matched too.
+        folder_matches = like_to_regex(pattern)
+        folders = {}
+        for hash_, title, dt, imdb, idx, path, size in files:
+            parts = path.split('/')[:-1]
+            for depth in range(1, len(parts) + 1):
+                if folder_matches.fullmatch(parts[depth - 1].lower()):
+                    folders.setdefault((hash_, title, dt, imdb, '/'.join(parts[:depth])), []).append((idx, size))
+        for (hash_, title, dt, imdb, folder), members in folders.items():
+            if len(members) > 1:
+                result(hash_, title, dt, imdb, title + " \u203a " + folder + "/",
+                       sum(size or 0 for _, size in members), [idx for idx, _ in members])
+
+        for hash_, title, dt, imdb, idx, path, size in files:
+            result(hash_, title, dt, imdb, title + " \u203a " + path, size, [idx])
 
     def download_torrent(self, info):
         # Links are already magnet links; qBittorrent expects "<path or magnet> <url>".

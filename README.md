@@ -23,4 +23,27 @@ Current functionality is for a specific (popular) database, code alteration is r
 10. If no browser can be opened, put the database file (```.sqlite```, ```.sqlite3``` or ```.db```) in the engines folder and it is picked up automatically.
 11. In case of any problems, delete the sqliteplugin.json file entirely and set it up again
 
+# Finding files inside torrents
+If the database also has a `files` table, searches match file and folder names inside torrents too. Each match is its own result (e.g. `Show.Complete › Season 2/S02E01.mkv`), and its magnet link carries the `so=` parameter ([BEP 53](https://bittorrent.org/beps/bep_0053.html)), so only that file or folder is selected for download. This needs qBittorrent 5.3 or newer; older versions ignore `so=` and select the whole torrent.
+
+`torrents2db.py` builds that table from `.torrent` files (standard library only):
+
+```
+python3 torrents2db.py rarbg_db.sqlite ~/torrents/            # add file lists to an existing database
+python3 torrents2db.py my.sqlite a.torrent b.torrent --category tv   # or build a new database
+```
+
+Torrents not yet in the `items` table are added to it. The table layout:
+
+```sql
+CREATE TABLE files (
+  hash TEXT,     -- info-hash, same as items.hash
+  idx  INTEGER,  -- position in the torrent's file list, counting pad files
+  path TEXT,     -- path inside the torrent, '/'-separated, e.g. 'Season 2/S02E01.mkv'
+  size INTEGER   -- bytes
+);
+```
+
+v2-only torrents are skipped, since a btih magnet link needs a v1 info-hash.
+
 Enjoy
