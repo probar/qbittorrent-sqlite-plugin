@@ -14,12 +14,13 @@ Current functionality is for a specific (popular) database, code alteration is r
 4. Switch to "Search" tab
 5. Click "Search plugins..."
 6. "Install a new one" -> "Local file" -> select the .py file
-7. Attempt to search something using the plugin, a file dialog will pop up asking you to select the SQLite database file
-8. Another dialog will ask for exclusion of ONE (TBD) specific category, you can cancel if you don't want to
-9. Another dialog will ask for exclusion of ONE (TBD) specific title string (i.e. if you type fort, your searches will never include anything with Fort in it at any place in the title), you can cancel if you don't want to
-   - Dialogs use tkinter when Python has it (always on Windows). On Linux without tkinter, ```zenity``` or ```kdialog``` is used instead.
-   - If no dialog can be shown, put the database file (```.sqlite```, ```.sqlite3``` or ```.db```) in the engines folder and it is picked up automatically, or set ```DB_PATH``` in ```sqliteplugin.json``` yourself.
-10. After first time setup (steps 7, 8, 9) your settings are saved to sqliteplugin.json and are editable via text editor. The program will no longer ask you for any of these settings.
+7. Search for something using the plugin. A settings page opens in your web browser (nothing else to install, it runs on Python's standard library):
+   - pick the SQLite database file with the folder browser (or paste its full path)
+   - optionally list categories to exclude, comma-separated (e.g. ```xxx```)
+   - optionally list title words to exclude, comma-separated (e.g. ```fort``` hides every result with Fort anywhere in the title)
+8. Click Save. The search runs, and your settings are saved to ```sqliteplugin.json``` in the engines folder.
+9. To change the settings later, search for ```:settings``` with this plugin and the page opens again. You can also edit ```sqliteplugin.json``` in a text editor.
+10. If no browser can be opened, put the database file (```.sqlite```, ```.sqlite3``` or ```.db```) in the engines folder and it is picked up automatically.
 11. In case of any problems, delete the sqliteplugin.json file entirely and set it up again
 
 Enjoy
